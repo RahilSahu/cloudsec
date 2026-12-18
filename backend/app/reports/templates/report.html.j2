@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+<title>{{ title }}</title>
+<style>
+  @page { size: A4; margin: 18mm 16mm 20mm 16mm;
+          @bottom-left { content: "{{ b.classification }} · {{ title }} · v{{ version }}"; font-size: 8pt; color: #666; }
+          @bottom-right { content: "Page " counter(page) " of " counter(pages); font-size: 8pt; color: #666; } }
+  body { font-family: "DejaVu Sans", Helvetica, Arial, sans-serif; font-size: 10pt; color: #1c1f26; line-height: 1.45; }
+  h1 { font-size: 22pt; margin: 0 0 6px; color: {{ b.primary_color }}; }
+  h2 { font-size: 14pt; border-bottom: 2px solid {{ b.primary_color }}; padding-bottom: 3px; margin-top: 26px;
+       page-break-after: avoid; }
+  h3 { font-size: 11.5pt; margin: 18px 0 6px; page-break-after: avoid; }
+  table { border-collapse: collapse; width: 100%; margin: 6px 0 10px; font-size: 9pt; }
+  th, td { border: 1px solid #d5d9e0; padding: 4px 6px; text-align: left; vertical-align: top; }
+  th { background: #f1f3f7; }
+  .cover { page-break-after: always; padding-top: 60mm; }
+  .cover .meta td { border: none; padding: 2px 8px 2px 0; }
+  .muted { color: #5b6270; }
+  .sev { display: inline-block; padding: 1px 7px; border-radius: 3px; color: #fff; font-size: 8.5pt; font-weight: bold; }
+  .sev-critical { background: #8e1b2e; } .sev-high { background: #c8402f; } .sev-medium { background: #c98a12; }
+  .sev-low { background: #2f7bbf; } .sev-info { background: #6b7280; }
+  .finding { border: 1px solid #d5d9e0; border-left: 4px solid {{ b.primary_color }}; padding: 8px 10px; margin: 10px 0;
+             page-break-inside: avoid; }
+  pre { background: #f6f7f9; border: 1px solid #e1e4ea; padding: 6px; font-size: 8pt; white-space: pre-wrap;
+        word-break: break-all; }
+  .note { background: #fff7e0; border: 1px solid #f0d58a; padding: 6px 8px; }
+  .logo { max-height: 60px; max-width: 220px; }
+</style>
+</head>
+<body>
+
+<section class="cover">
+  {% if b.logo %}<img class="logo" src="{{ b.logo }}" alt="logo">{% endif %}
+  <h1>{{ title }}</h1>
+  <p class="muted">Cloud Vulnerability Assessment and Penetration Test report</p>
+  <table class="meta">
+    {% if b.client_name %}<tr><td>Prepared for</td><td><b>{{ b.client_name }}</b></td></tr>{% endif %}
+    {% if b.company_name %}<tr><td>Prepared by</td><td>{{ b.company_name }}</td></tr>{% endif %}
+    {% if b.assessor_name %}<tr><td>Assessor</td><td>{{ b.assessor_name }}, {{ b.assessor_title }}{% if b.assessor_email %} ({{ b.assessor_email }}){% endif %}</td></tr>{% endif %}
+    <tr><td>Assessment window</td><td>{{ d.start|dt }} to {{ d.end|dt }}</td></tr>
+    <tr><td>Report version</td><td>{{ version }}</td></tr>
+    <tr><td>Generated</td><td>{{ generated_at|dt }} by {{ generated_by }}</td></tr>
+    <tr><td>Classification</td><td>{{ b.classification }}</td></tr>
+  </table>
+</section>
+
+<h2>1. Executive Summary</h2>
+{% set active_total = d.open_sev.values()|sum %}
+<p>Between {{ d.start|d }} and {{ d.end|d }}, {{ d.runs|length }} assessment run{{ '' if d.runs|length == 1 else 's' }}
+covered {{ d.accounts|length }} cloud account{{ '' if d.accounts|length == 1 else 's' }}
+{% set ext = d.runs|selectattr('kind', 'equalto', 'external')|list %}{% if ext %}and {{ ext|length }} external web assessment{{ '' if ext|length == 1 else 's' }}{% endif %}.
+The platform evaluated {{ d.coverage.get('pass', 0) + d.coverage.get('fail', 0) }} control checks across {{ d.assets|map(attribute=1)|sum }} resources.</p>
+{% if d.findings %}
+<p>The assessment produced <b>{{ d.findings|length }}</b> finding{{ '' if d.findings|length == 1 else 's' }}, of which
+<b>{{ active_total }}</b> remain open:
+{% for s in severities %}{% if d.open_sev.get(s) %}{{ d.open_sev[s] }} {{ sev_label[s]|lower }}{% if not loop.last %}, {% endif %}{% endif %}{% endfor %}.
+{% if d.open_sev.get('critical') or d.open_sev.get('high') %}Critical and high findings should be remediated first; they are listed in sections 7 and 8.{% endif %}</p>
+{% else %}
+<p>No findings were recorded for the selected assessments. This reflects only the checks listed in section 4 and the
+resources the supplied credentials could read; it is not a statement that the environment has no weaknesses.</p>
+{% endif %}
+{% if d.incomplete %}
+<p class="note">{{ d.incomplete|length }} assessment run{{ '' if d.incomplete|length == 1 else 's' }} did not complete cleanly
+({% for a in d.incomplete %}{{ a.provider }}: {{ a.status }}{% if not loop.last %}, {% endif %}{% endfor %}).
+Checks that could not run are listed in section 12 and are not counted as passed.</p>
+{% endif %}
+
+<h2>2. Assessment Scope</h2>
+{% for s in d.scopes %}
+<h3>{{ s.name }}</h3>
+<table>
+  <tr><th style="width:28%">Authorised by</th><td>{{ d.users.get(s.authorized_by, 'unknown user') }} on {{ s.authorized_at|dt }}</td></tr>
+  <tr><th>Valid until</th><td>{{ s.expires_at|dt }}</td></tr>
+  <tr><th>Providers</th><td>{{ s.providers|join(', ') }}</td></tr>
+  <tr><th>Authorisation statement</th><td>{{ s.attestation }}</td></tr>
+  <tr><th>Optional tests allowed</th><td>
+    Anonymous access verification: {{ 'yes' if s.allow_anonymous_verification else 'no' }};
+    sensitive-data inspection: {{ 'yes' if s.allow_data_inspection else 'no' }};
+    active external checks: {{ 'yes' if s.allow_active_external else 'no' }}</td></tr>
+</table>
+<table><tr><th>Target type</th><th>Provider</th><th>Value</th></tr>
+{% for t in s.targets %}<tr><td>{{ t.type }}</td><td>{{ t.provider or '-' }}</td><td>{{ t.value }}</td></tr>{% endfor %}
+</table>
+{% if s.exclusions %}<p><b>Exclusions:</b> {% for t in s.exclusions %}{{ t.value }}{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+{% endfor %}
+
+<h2>3. Cloud Infrastructure Overview</h2>
+{% if d.accounts %}
+<table><tr><th>Account</th><th>Provider</th><th>Account / subscription / project</th><th>Authentication method</th></tr>
+{% for a in d.accounts %}<tr><td>{{ a.name }}</td><td>{{ a.provider }}</td><td>{{ a.account_ref }}</td><td>{{ a.auth_method }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+{% if d.assets %}
+<table><tr><th>Provider</th><th>Resource type</th><th>Resources inventoried</th></tr>
+{% for (prov, rtype), n in d.assets %}<tr><td>{{ prov }}</td><td>{{ rtype }}</td><td>{{ n }}</td></tr>{% endfor %}
+</table>
+<p>Exposure of inventoried resources:
+{% for k, v in d.exposure.items() %}{{ k }}: {{ v }}{% if not loop.last %}; {% endif %}{% endfor %}.</p>
+{% else %}<p>No resources were inventoried.</p>{% endif %}
+
+<h2>4. Methodology</h2>
+<p>The assessment used read-only, least-privilege credentials supplied by the account owner. Resource configuration was
+collected through the providers' management APIs and evaluated by deterministic checks. No resources were modified,
+no objects were uploaded or deleted, and object contents were not read unless the scope explicitly allowed
+sensitive-data inspection. Results are classified as <b>Confirmed</b> (directly verified from configuration or a
+read-only request), <b>Potential</b> (configuration suggests a weakness that could not be verified end to end) or
+<b>Informational</b>.</p>
+<table><tr><th>Run</th><th>Provider</th><th>Modules</th><th>Status</th></tr>
+{% for m in d.modules %}<tr><td>{{ m.assessment.id[:10] }}</td><td>{{ m.provider }}{% if m.account %} ({{ m.account.account_ref }}){% endif %}</td>
+<td>{{ m.modules|join(', ') }}</td><td>{{ m.assessment.status }}</td></tr>{% endfor %}
+</table>
+
+<h2>5. Assessment Configuration</h2>
+<table><tr><th>Run</th><th>Started</th><th>Finished</th><th>Options</th></tr>
+{% for a in d.runs %}<tr><td>{{ a.id[:10] }}</td><td>{{ a.started_at|dt }}</td><td>{{ a.finished_at|dt }}</td>
+<td>{% for k, v in (a.options or {}).items() %}{{ k }}={{ v }}{% if not loop.last %}; {% endif %}{% else %}defaults{% endfor %}</td></tr>{% endfor %}
+</table>
+<p>Check outcomes: {{ d.coverage.get('pass', 0) }} passed, {{ d.coverage.get('fail', 0) }} failed,
+{{ d.coverage.get('error', 0) }} could not run, {{ d.coverage.get('skipped', 0) }} skipped
+({{ d.checks }} distinct checks).</p>
+
+<h2>6. Summary of Findings</h2>
+{% if d.findings %}
+<table><tr><th>ID</th><th>Title</th><th>Severity</th><th>Validation</th><th>Resource</th><th>Status</th></tr>
+{% for f in d.findings %}<tr><td>{{ f.ref }}</td><td>{{ f.title }}</td><td><span class="sev sev-{{ f.severity }}">{{ sev_label[f.severity] }}</span></td>
+<td>{{ f.validation|capitalize }}</td><td>{{ f.resource_id }}</td><td>{{ f.status|replace('_', ' ') }}</td></tr>{% endfor %}
+</table>
+{% else %}<p>No findings.</p>{% endif %}
+{% if d.suppressed %}<p class="muted">{{ d.suppressed|length }} finding(s) marked accepted risk or false positive are
+{{ 'included above' if d.findings|selectattr('status', 'in', ['accepted_risk', 'false_positive'])|list else 'excluded from this report' }}.</p>{% endif %}
+
+{% for s in severities %}
+<h2>{{ loop.index + 6 }}. {{ sev_label[s] }} Findings</h2>
+{% for f in d.by_sev[s] %}
+<div class="finding">
+  <h3>{{ f.ref }} · {{ f.title }}</h3>
+  <table>
+    <tr><th style="width:22%">Severity</th><td><span class="sev sev-{{ f.severity }}">{{ sev_label[f.severity] }}</span>
+      {% if f.cvss_score is not none %} CVSS {{ '%.1f'|format(f.cvss_score) }} <span class="muted">{{ f.cvss_vector }}</span>{% endif %}
+      · {{ f.validation|capitalize }}</td></tr>
+    <tr><th>Check</th><td>{{ f.check_id }}{% if f.category %} · {{ f.category|replace('_', ' ') }}{% endif %}</td></tr>
+    <tr><th>Provider / account</th><td>{{ f.provider }} · {{ f.account_ref }}</td></tr>
+    <tr><th>Resource</th><td>{{ f.resource_id }}{% if f.region %} ({{ f.region }}){% endif %}</td></tr>
+    {% if f.cwe %}<tr><th>CWE</th><td>{{ f.cwe }}</td></tr>{% endif %}
+    <tr><th>Status</th><td>{{ f.status|replace('_', ' ') }} · first seen {{ f.first_seen|d }}, last seen {{ f.last_seen|d }}</td></tr>
+  </table>
+  <p>{{ f.description }}</p>
+  {% if f.technical_details %}<p><b>Technical detail.</b> {{ f.technical_details }}</p>{% endif %}
+  <p><b>Remediation.</b> {{ f.remediation }}</p>
+</div>
+{% else %}<p>No {{ sev_label[s]|lower }} findings.</p>{% endfor %}
+{% endfor %}
+
+<h2>12. Technical Evidence</h2>
+<p>Evidence below is exactly what the scanner recorded. Values that look like credentials are redacted.</p>
+{% for f in d.findings %}
+<h3>{{ f.ref }} · {{ f.title }}</h3>
+{% if f._ev %}<pre>{{ f._ev|pretty }}</pre>{% else %}<p class="muted">No structured evidence recorded.</p>{% endif %}
+{% if f._cfg %}<p><b>Affected configuration</b></p><pre>{{ f._cfg|pretty }}</pre>{% endif %}
+{% endfor %}
+{% if d.errors %}
+<h3>Checks that could not run</h3>
+<table><tr><th>Check</th><th>Resource</th><th>Reason</th></tr>
+{% for e in d.errors %}<tr><td>{{ e.check_id }}</td><td>{{ e.resource_id }}</td><td>{{ e.message }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+
+<h2>13. Reproduction Steps</h2>
+{% for f in d.findings if f._repro %}
+<h3>{{ f.ref }}</h3>
+<pre>{% for step in f._repro %}{{ step }}
+{% endfor %}</pre>
+{% else %}<p>No reproduction steps were recorded.</p>{% endfor %}
+
+<h2>14. Business Impact</h2>
+{% for f in d.findings if f.impact %}
+<p><b>{{ f.ref }} · {{ f.title }}.</b> {{ f.impact }}</p>
+{% else %}<p>No findings with a recorded impact.</p>{% endfor %}
+
+<h2>15. Remediation Recommendations</h2>
+{% if d.findings %}
+<table><tr><th>Priority</th><th>ID</th><th>Action</th><th>Owner</th><th>Due</th></tr>
+{% for f in d.findings if f.status not in ['fixed', 'accepted_risk', 'false_positive'] %}
+<tr><td>{{ loop.index }}</td><td>{{ f.ref }}</td><td>{{ f.remediation }}{% if f.references %}<br><span class="muted">{{ f.references|join(' · ') }}</span>{% endif %}</td>
+<td>{{ f.owner or '-' }}</td><td>{{ f.due_date|d }}</td></tr>
+{% endfor %}
+</table>
+{% else %}<p>No remediation actions.</p>{% endif %}
+
+<h2>16. Conclusion</h2>
+{% if active_total %}
+<p>{{ active_total }} finding{{ '' if active_total == 1 else 's' }} remain open. After remediation, request a retest:
+re-running the same assessment closes findings the platform can no longer reproduce and records the fix date.</p>
+{% else %}
+<p>No open findings remain for the selected assessments{% if d.fixed %}; {{ d.fixed|length }} were fixed and verified by
+a later run{% endif %}.</p>
+{% endif %}
+<p class="muted">This report covers only the checks, resources and time window stated above. It contains no credentials.
+Configuration evidence was collected with read-only access.</p>
+</body>
+</html>

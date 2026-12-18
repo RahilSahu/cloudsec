@@ -1,0 +1,14 @@
+secrets/
+.env
+**/__pycache__/
+.pytest_cache/
+*.db
+frontend/node_modules/
+frontend/.next/
+frontend/tsconfig.tsbuildinfo
+.venv/
+backend/.venv/
+frontend/.next/
+node_modules/
+*.log
+.DS_Store

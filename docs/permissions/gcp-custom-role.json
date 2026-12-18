@@ -1,0 +1,29 @@
+{
+  "title": "CloudSec Assessor",
+  "description": "Read-only CloudSec assessment role",
+  "stage": "GA",
+  "includedPermissions": [
+    "cloudkms.cryptoKeys.getIamPolicy",
+    "cloudkms.cryptoKeys.list",
+    "cloudkms.keyRings.list",
+    "cloudkms.locations.list",
+    "cloudsql.instances.list",
+    "compute.firewalls.list",
+    "compute.instances.list",
+    "compute.networks.list",
+    "compute.projects.get",
+    "compute.subnetworks.list",
+    "container.clusters.list",
+    "iam.serviceAccountKeys.list",
+    "iam.serviceAccounts.list",
+    "logging.sinks.list",
+    "orgpolicy.policy.get",
+    "resourcemanager.projects.get",
+    "resourcemanager.projects.getIamPolicy",
+    "storage.buckets.get",
+    "storage.buckets.getIamPolicy",
+    "storage.buckets.list",
+    "storage.hmacKeys.list",
+    "storage.objects.list"
+  ]
+}

@@ -1,0 +1,16 @@
+# CloudSec
+
+> Self-hosted multi-cloud security posture assessment and read-only cloud VAPT platform by Rahil Sahu.
+
+CloudSec assesses AWS, Azure, Google Cloud, Oracle Cloud, DigitalOcean and
+S3-compatible storage with read-only, least-privilege identities. It includes
+passive external discovery, an SSRF-guarded fetcher, AES-256-GCM credential
+vault, finding management, deterministic analysis and HTML/PDF reports.
+
+Authorised use only: assess accounts and assets you own or have written
+permission to test. Provider engines are tested locally with emulators and
+recorded-shape SDK responses; live cloud validation is pending. See
+docs/STATUS.md before relying on results.
+
+Key docs: README.md, docs/ARCHITECTURE.md, docs/SECURITY.md,
+docs/THREAT_MODEL.md, docs/CHECKS.md, docs/DEPLOYMENT.md, docs/PROVIDERS.md.

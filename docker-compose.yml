@@ -1,0 +1,135 @@
+# CloudSec: API, worker, console, PostgreSQL, Redis and a TLS reverse proxy.
+# First run: ./scripts/init-secrets.sh, then `docker compose up -d --build`,
+# then `docker compose run --rm api python -m app.cli create-admin you@example.com`.
+name: cloudsec
+
+x-backend: &backend
+  build:
+    context: ./backend
+  image: cloudsec-backend:local
+  restart: unless-stopped
+  env_file: .env
+  environment:
+    CLOUDSEC_ENV: production
+    CLOUDSEC_DATABASE_HOST: db
+    CLOUDSEC_DATABASE_USER: cloudsec
+    CLOUDSEC_DATABASE_NAME: cloudsec
+    CLOUDSEC_DATABASE_PASSWORD_FILE: /run/secrets/db_password
+    CLOUDSEC_MASTER_KEY_FILE: /run/secrets/master_key
+    CLOUDSEC_BROKER_HOST: redis
+    CLOUDSEC_BROKER_PASSWORD_FILE: /run/secrets/redis_password
+    CLOUDSEC_TASK_BACKEND: celery
+    CLOUDSEC_TRUST_PROXY_HEADERS: "true"   # the API is reachable only through the proxy
+  secrets: [db_password, master_key, redis_password]
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  depends_on:
+    db: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cloudsec
+      POSTGRES_DB: cloudsec
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+    secrets: [db_password]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [data]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cloudsec -d cloudsec"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    # The password is written to a config file on the in-memory /tmp, so it
+    # is not on the process command line. No persistence: queued runs are
+    # recorded in PostgreSQL.
+    command:
+      - /bin/sh
+      - -c
+      - umask 077 && printf 'requirepass "%s"\n' "$$(cat /run/secrets/redis_password)" > /tmp/redis.conf && exec redis-server /tmp/redis.conf --save "" --appendonly no --protected-mode yes --bind 0.0.0.0
+    secrets: [redis_password]
+    networks: [data]
+    # Start as the image's redis user: with every capability dropped, the
+    # image's entrypoint cannot switch users itself.
+    user: redis
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$(cat /run/secrets/redis_password)\" redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    <<: *backend
+    command: ["api"]
+    volumes: [ipranges:/app/data]
+    networks: [data, web, egress]
+
+  worker:
+    <<: *backend
+    command: ["worker"]
+    volumes: [ipranges:/app/data]
+    networks: [data, egress]
+    healthcheck:
+      disable: true
+
+  frontend:
+    build:
+      context: ./frontend
+    image: cloudsec-frontend:local
+    restart: unless-stopped
+    networks: [web]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  proxy:
+    image: nginx:1.29-alpine
+    restart: unless-stopped
+    environment:
+      CLOUDSEC_HTTPS_PORT: ${CLOUDSEC_HTTPS_PORT:-8443}
+    volumes:
+      - ./deploy/nginx/nginx.conf:/etc/nginx/templates/nginx.conf.template:ro
+    command: ["/bin/sh", "-c", "envsubst '$$CLOUDSEC_HTTPS_PORT' < /etc/nginx/templates/nginx.conf.template > /tmp/nginx.conf && exec nginx -c /tmp/nginx.conf -g 'daemon off;'"]
+    secrets: [tls_cert, tls_key]
+    ports:
+      - "${CLOUDSEC_BIND:-127.0.0.1}:${CLOUDSEC_HTTP_PORT:-8080}:8080"
+      - "${CLOUDSEC_BIND:-127.0.0.1}:${CLOUDSEC_HTTPS_PORT:-8443}:8443"
+    networks: [web, edge]
+    read_only: true
+    tmpfs: [/tmp, /var/cache/nginx]
+    security_opt: ["no-new-privileges:true"]
+    depends_on: [api, frontend]
+
+networks:
+  data:      # PostgreSQL and Redis: no route out, nothing published
+    internal: true
+  web:       # proxy <-> api / frontend
+    internal: true
+  egress:    # api and worker only: cloud provider APIs and passive discovery
+  edge:      # proxy only: the published ports
+
+volumes:
+  pgdata:
+  ipranges:
+
+secrets:
+  db_password: { file: ./secrets/db_password }
+  master_key:  { file: ./secrets/master_key }
+  redis_password: { file: ./secrets/redis_password }
+  tls_cert:    { file: ./secrets/tls.crt }
+  tls_key:     { file: ./secrets/tls.key }
